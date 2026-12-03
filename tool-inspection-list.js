@@ -55,6 +55,7 @@ const inspectionEmployeeFilter = document.getElementById("inspectionEmployeeFilt
 const inspectionSearchEmployeeLabel = document.getElementById("inspectionSearchEmployeeLabel");
 const inspectionContractorFilter = document.getElementById("inspectionContractorFilter");
 const inspectionSearchContractorLabel = document.getElementById("inspectionSearchContractorLabel");
+const inspectionLocationFilter = document.getElementById("inspectionLocationFilter");
 
 const inspectionGroupFilter =
   document.getElementById(
@@ -1489,6 +1490,56 @@ function updateInspectionOwnershipFilter() {
   inspectionToolResultSection.classList.add("hidden");
 }
 
+const inspectionWarehouse = { value: "warehouse", label: "会社（倉庫）" };
+const inspectionUnsetLocation = { value: "unset", label: "未設定" };
+
+function getInspectionLocation(tool) {
+  if (tool.current_site_id) {
+    const label = siteNameMap.get(Number(tool.current_site_id))?.trim();
+    if (label) return { value: String(tool.current_site_id), label };
+  } else if (tool.ownership_type === "shared") {
+    return inspectionWarehouse;
+  }
+  return inspectionUnsetLocation;
+}
+
+function buildInspectionLocationFilter() {
+  const siteLocations = sites
+    .map(site => ({ value: String(site.id), label: site.display_name?.trim() }))
+    .filter(location => location.label);
+  const locations = [inspectionWarehouse, ...siteLocations, inspectionUnsetLocation];
+
+  for (const location of locations) {
+    const option = document.createElement("option");
+    option.value = location.value;
+    option.textContent = location.label;
+    inspectionLocationFilter.appendChild(option);
+  }
+}
+
+const inspectionOwnershipLabels = new Map([
+  ["shared", "共有（会社）"],
+  ["personal", "個人（会社社員）"],
+  ["contractor", "協力業者"]
+]);
+
+function renderInspectionOwnershipAndLocation(tool) {
+  const ownership = inspectionOwnershipLabels.get(tool.ownership_type) || "未設定";
+  let owner = "";
+  if (tool.ownership_type === "personal") {
+    const employee = employeeNameMap.get(Number(tool.assigned_employee_id))?.trim();
+    owner = `<p>使用者名：${escapeHtml(employee || "未設定")}</p>`;
+  } else if (tool.ownership_type === "contractor") {
+    owner = `<p>協力会社名：${escapeHtml(tool.owner_company_name?.trim() || "未設定")}</p>`;
+  }
+
+  return `
+    <p>所有区分：${ownership}</p>
+    ${owner}
+    <p>現在地・現場名：${escapeHtml(getInspectionLocation(tool).label)}</p>
+  `;
+}
+
 
 /* =========================================
    点検工具検索
@@ -1545,6 +1596,7 @@ function renderInspectionSearch() {
   const selectedOwnership = inspectionOwnershipFilter.value;
   const selectedEmployee = selectedOwnership === "personal" ? inspectionEmployeeFilter.value : "";
   const selectedContractor = selectedOwnership === "contractor" ? inspectionContractorFilter.value : "";
+  const selectedLocation = inspectionLocationFilter.value;
   const selectedGroup =
     inspectionGroupFilter.value;
 
@@ -1580,6 +1632,10 @@ function renderInspectionSearch() {
         if (
           selectedContractor && tool.owner_company_name !== selectedContractor
         ) return false;
+
+        if (selectedLocation && getInspectionLocation(tool).value !== selectedLocation) {
+          return false;
+        }
 
         if (
           selectedGroup &&
@@ -1668,7 +1724,8 @@ function renderInspectionSearch() {
 
 
   displayInspectionTools(
-    filtered
+    filtered,
+    { showConditionDetails: true }
   );
 
 
@@ -1688,7 +1745,8 @@ function renderInspectionSearch() {
 ========================================= */
 
 function displayInspectionTools(
-  tools
+  tools,
+  { showConditionDetails = false } = {}
 ) {
 
   inspectionToolList.innerHTML =
@@ -1741,8 +1799,12 @@ function displayInspectionTools(
 
 
       card.className =
-        "tool-item-card";
+        showConditionDetails ? "tool-item-card inspection-condition-result" : "tool-item-card";
 
+      const toolName = showConditionDetails ? tool.tool_name?.trim() || "未設定" : tool.tool_name;
+      const managementCode = showConditionDetails ? tool.management_code?.trim() || "未設定" : tool.management_code;
+      const category = formatInspectionCategory(tool.inspection_category);
+      const statusLabel = showConditionDetails ? "点検状態" : "状態";
 
       card.innerHTML =
         `
@@ -1750,7 +1812,7 @@ function displayInspectionTools(
 
             <h3>
               ${escapeHtml(
-                tool.tool_name
+                toolName
               )}
 
               ${
@@ -1766,17 +1828,16 @@ function displayInspectionTools(
             <p>
               管理番号：
               ${escapeHtml(
-                tool.management_code
+                managementCode
               )}
             </p>
 
+            ${showConditionDetails ? renderInspectionOwnershipAndLocation(tool) : ""}
 
             <p>
               点検区分：
               ${escapeHtml(
-                formatInspectionCategory(
-                  tool.inspection_category
-                )
+                showConditionDetails && category === "-" ? "未設定" : category
               )}
             </p>
 
@@ -1785,7 +1846,7 @@ function displayInspectionTools(
               isCompleted
                 ? `
                   <p>
-                    状態：
+                    ${statusLabel}：
                     <strong>
                       点検済み
                     </strong>
@@ -1824,7 +1885,7 @@ function displayInspectionTools(
                 `
                 : `
                   <p>
-                    状態：
+                    ${statusLabel}：
                     <strong>
                       未点検
                     </strong>
@@ -3205,6 +3266,9 @@ inspectionEmployeeFilter.addEventListener("change", () => {
 inspectionContractorFilter.addEventListener("change", () => {
   inspectionToolResultSection.classList.add("hidden");
 });
+inspectionLocationFilter.addEventListener("change", () => {
+  inspectionToolResultSection.classList.add("hidden");
+});
 
 inspectionGroupFilter
   .addEventListener(
@@ -3411,6 +3475,7 @@ async function initialize() {
 
     buildInspectionEmployeeFilter();
     buildInspectionContractorFilter();
+    buildInspectionLocationFilter();
 
     buildCsvFilters();
 

@@ -30,6 +30,33 @@
     #inspectionOwnerCompany[hidden],
     #inspectionLatheLabel[hidden],
     #inspectionInitialPurchaseLabel[hidden] { display: none !important; }
+
+    .inspection-condition-filters {
+      display: grid;
+      column-gap: 16px;
+    }
+
+    .inspection-condition-filters .admin-form-label { min-width: 0; }
+
+    .inspection-condition-result {
+      display: grid;
+      gap: 12px;
+      padding: 14px 0;
+      border-top: 1px solid rgba(148, 163, 184, 0.45);
+      overflow-wrap: anywhere;
+    }
+
+    .inspection-condition-result h3 { margin: 0 0 8px; }
+    .inspection-condition-result p { margin: 4px 0; }
+
+    @media (min-width: 640px) {
+      .inspection-condition-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .inspection-condition-result {
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+      }
+      .inspection-condition-result .tool-item-actions { max-width: 200px; }
+    }
   </style>
 </head>
 
@@ -154,78 +181,87 @@
 
       <summary>条件から探す</summary>
 
-      <label class="admin-form-label">
-        所有区分
-        <select id="inspectionOwnershipFilter" class="admin-form-control">
-          <option value="">すべて</option>
-          <option value="shared">共有（会社）</option>
-          <option value="personal">個人（会社社員）</option>
-          <option value="contractor">協力業者</option>
-        </select>
-      </label>
+      <div class="inspection-condition-filters">
+        <label class="admin-form-label">
+          所有区分
+          <select id="inspectionOwnershipFilter" class="admin-form-control">
+            <option value="">すべて</option>
+            <option value="shared">共有（会社）</option>
+            <option value="personal">個人（会社社員）</option>
+            <option value="contractor">協力業者</option>
+          </select>
+        </label>
 
-      <label id="inspectionSearchEmployeeLabel" class="admin-form-label" hidden>
-        使用者
-        <select id="inspectionEmployeeFilter" class="admin-form-control">
-          <option value="">すべて</option>
-        </select>
-      </label>
-      <label id="inspectionSearchContractorLabel" class="admin-form-label" hidden>
-        協力会社名
-        <select id="inspectionContractorFilter" class="admin-form-control">
-          <option value="">すべて</option>
-        </select>
-      </label>
+        <label id="inspectionSearchEmployeeLabel" class="admin-form-label" hidden>
+          使用者
+          <select id="inspectionEmployeeFilter" class="admin-form-control">
+            <option value="">すべて</option>
+          </select>
+        </label>
+        <label id="inspectionSearchContractorLabel" class="admin-form-label" hidden>
+          協力会社名
+          <select id="inspectionContractorFilter" class="admin-form-control">
+            <option value="">すべて</option>
+          </select>
+        </label>
 
-      <label class="admin-form-label">
-        大分類
+        <label class="admin-form-label">
+          現在地・現場名
+          <select id="inspectionLocationFilter" class="admin-form-control">
+            <option value="">すべて</option>
+          </select>
+        </label>
 
-        <select
-          id="inspectionGroupFilter"
-          class="admin-form-control"
-        >
-          <option value="">
-            すべて
-          </option>
-        </select>
-      </label>
+        <label class="admin-form-label">
+          大分類
 
-
-      <label class="admin-form-label">
-        工具名
-
-        <select
-          id="inspectionToolNameFilter"
-          class="admin-form-control"
-          disabled
-        >
-          <option value="">
-            すべて
-          </option>
-        </select>
-      </label>
+          <select
+            id="inspectionGroupFilter"
+            class="admin-form-control"
+          >
+            <option value="">
+              すべて
+            </option>
+          </select>
+        </label>
 
 
-      <label class="admin-form-label">
-        点検状態
+        <label class="admin-form-label">
+          工具名
 
-        <select
-          id="inspectionStatusFilter"
-          class="admin-form-control"
-        >
-          <option value="">
-            すべて
-          </option>
+          <select
+            id="inspectionToolNameFilter"
+            class="admin-form-control"
+            disabled
+          >
+            <option value="">
+              すべて
+            </option>
+          </select>
+        </label>
 
-          <option value="pending">
-            未点検
-          </option>
 
-          <option value="completed">
-            点検済み
-          </option>
-        </select>
-      </label>
+        <label class="admin-form-label">
+          点検状態
+
+          <select
+            id="inspectionStatusFilter"
+            class="admin-form-control"
+          >
+            <option value="">
+              すべて
+            </option>
+
+            <option value="pending">
+              未点検
+            </option>
+
+            <option value="completed">
+              点検済み
+            </option>
+          </select>
+        </label>
+      </div>
 
 
       <button
@@ -535,7 +571,7 @@
   <script src="./tool-groups.js?v=1"></script>
   <script src="./tool-registration.js?v=1"></script>
   <script src="./tool-inspection-workflow.js?v=1"></script>
-  <script src="./tool-inspection-list.js?v=20"></script>
+  <script src="./tool-inspection-list.js?v=21"></script>
   <script src="./tool-inspection-registration.js?v=1"></script>
 
 </body>

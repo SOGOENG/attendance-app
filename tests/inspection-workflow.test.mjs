@@ -69,17 +69,19 @@ const list=await source('tool-inspection-list.js');
 const searchContext=vm.createContext({document:{getElementById:element},
   refreshInspectionData:async()=>{},ToolRegistration:{loadTools:async query=>{calls.push(query);return [{id:7,management_code:'HT-010'}];}},
   inspectionToolResultTitle:element('title'),inspectionToolResultCount:element('count'),
-  inspectionToolResultSection:element('results'),displayInspectionTools:rows=>{searchContext.shown=rows;}});
+  inspectionToolResultSection:element('results'),inspectionLocationFilter:{value:'32'},
+  displayInspectionTools:(rows,options)=>{searchContext.shown=rows;searchContext.resultOptions=options;}});
 element('inspectionCodeInput').value=' HT-010 ';
 vm.runInContext(list.slice(list.indexOf('async function searchInspectionCode'),list.indexOf('async function refreshVisibleInspection')),searchContext);
 await searchContext.searchInspectionCode({preventDefault(){}});
 assert.equal(calls.at(-1),'select=*&management_code=eq.HT-010');
 assert.equal(searchContext.shown[0].id,7);
+assert.equal(searchContext.resultOptions,undefined);
 console.log('PASS: exact management-code search and existing result rendering');
 
 let databaseRecords=[];
 const pendingContext=vm.createContext({inspectionRefreshPromise:null,activeInspectionSearch:null,
-  inspectionOwnershipFilter:{value:''},inspectionEmployeeFilter:{value:''},inspectionContractorFilter:{value:''},
+  inspectionOwnershipFilter:{value:''},inspectionEmployeeFilter:{value:''},inspectionContractorFilter:{value:''},inspectionLocationFilter:{value:''},
   inspectionGroupFilter:{value:'その他'},inspectionToolNameFilter:{value:'工具'},inspectionStatusFilter:{value:'pending'},
   inspectionTools:[{id:7,tool_group:'その他',tool_name:'工具'}],inspectedToolIdSet:new Set(),
   inspectionToolResultTitle:element('pendingTitle'),inspectionToolResultCount:element('pendingCount'),
@@ -95,6 +97,47 @@ databaseRecords=[{tool_id:7}];
 await pendingContext.searchInspectionTools();assert.equal(pendingContext.shown.length,0);
 assert.equal(pendingContext.inspectionStatusFilter.value,'pending');
 console.log('PASS: a second inspector refreshes pending results from current DB state without losing filters');
+
+const qrCycle={id:3,status:'active'};
+const qrTool={...tool,current_site_id:31};
+const qrContext=vm.createContext({URL,window:{location:{href:'https://test.invalid/tool-inspection-list.html'}},
+  inspectionQrProcessing:false,stopInspectionQrReader:async()=>{},
+  inspectionQrPanel:element('qrPanel'),inspectionQrMessage:element('qrMessage'),
+  inspectionQrResultLink:element('qrResult'),inspectionQrStartButton:element('qrStart'),
+  refreshInspectionData:async()=>{},loadScannedInspectionTool:async id=>id==='7'?qrTool:null,
+  currentCycle:qrCycle,inspectionAdditions:[],inspectionRecords:[],inspectedToolIdSet:new Set(),
+  ToolInspectionWorkflow:workflow,inspectionLocationFilter:{value:'32'}});
+for (const [start,end] of [
+  ['function getToolIdFromQrText','async function stopInspectionQrReader'],
+  ['async function handleInspectionQrResult','function getInspectionCameraErrorMessage']
+]) vm.runInContext(list.slice(list.indexOf(start),list.indexOf(end)),qrContext);
+await qrContext.handleInspectionQrResult('https://test.invalid/tool-detail.html?id=7');
+assert.equal(qrContext.window.location.href,'tool-inspection-entry.html?cycle=3&tool=7');
+qrContext.window.location.href='https://test.invalid/tool-inspection-list.html';
+qrContext.inspectedToolIdSet.add(7);
+await qrContext.handleInspectionQrResult('https://test.invalid/tool-detail.html?id=7');
+assert.equal(element('qrResult').href,'tool-inspection-result.html?cycle=3&tool=7');
+assert.match(element('qrMessage').textContent,/点検済み/);
+console.log('PASS: QR opens the entry or result independently of the condition-search site');
+
+const csvContext=vm.createContext({
+  inspectionTools:[{...qrTool,tool_name:'ドリル',ownership_type:'contractor',owner_company_name:'会社Ａ'}],
+  inspectionRecords:[{tool_id:7,inspection_date:'2026-12-01',sticker_number:101,csv_exported:false}],
+  inspectionLocationFilter:{value:'32'},inspectionCsvSiteFilter:{value:'31'},inspectionCsvExportStatus:{value:'unexported'},
+  inspectionCsvOwnershipFilter:{value:'contractor'},inspectionCsvContractorFilter:{value:'会社Ａ'},
+  inspectionCsvEmployeeFilter:{value:''},inspectionCsvGroupFilter:{value:''},inspectionCsvToolNameFilter:{value:''},
+  employeeNameMap:new Map()});
+for (const [start,end] of [
+  ['function csvEscape','function buildCsvFilters'],
+  ['function getCsvTargetItems','function updateCsvTargetCount'],
+  ['function createCsvText','async function markCsvExported']
+]) vm.runInContext(list.slice(list.indexOf(start),list.indexOf(end)),csvContext);
+const csvItems=csvContext.getCsvTargetItems();
+assert.equal(csvItems.length,1);
+assert.match(csvContext.createCsvText(csvItems),/^"工具名","型式",[\s\S]*\r\n"ドリル",[\s\S]*"2026-12-01","","101"$/);
+csvContext.inspectionCsvSiteFilter.value='32';
+assert.equal(csvContext.getCsvTargetItems().length,0);
+console.log('PASS: CSV uses its own site filter and keeps the existing output format');
 
 const entry=await source('tool-inspection-entry.js');
 let release;const gate=new Promise(resolve=>{release=resolve;});const writes=[];
