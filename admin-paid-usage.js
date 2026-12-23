@@ -6,11 +6,6 @@ window.createAdminPaidUsage = function ({ rpc, req, allowed, refreshBalances, em
   const form = $('adminPaidUsageForm');
   const button = $('adminPaidUsageSubmit');
   function yearFor(date) { return window.paidLeaveYear.balanceYear(date); }
-  function usageError(error) {
-    return String(error.message).includes('paid_leave_balance_exceeds_20')
-      ? '残数が20日を超えるため処理できません。経理取込内容を確認してください。'
-      : error.message;
-  }
   $('adminPaidUsageDate').value = window.paidLeaveYear.today();
   function clear() {
     generation++; rows=[]; employeeId=null; balance=null; button.disabled=true;
@@ -110,7 +105,7 @@ window.createAdminPaidUsage = function ({ rpc, req, allowed, refreshBalances, em
         }
       }
     } catch (error) {
-      if (token === generation) message.textContent = `処理できませんでした：${usageError(error)}`;
+      if (token === generation) message.textContent = `処理できませんでした：${error.message}`;
     } finally {
       controls.forEach((control, index) => { control.disabled = states[index]; });
       busy = false;

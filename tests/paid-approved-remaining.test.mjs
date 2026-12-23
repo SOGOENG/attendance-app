@@ -37,7 +37,13 @@ for (const [index, expected] of ['3日', '0日', '記録なし'].entries()) {
 assert.ok(!elements.paidUsageList.innerHTML.includes('現在残数：'));
 
 const printSource = await read('application-print.js');
-for (const [value, expected] of [[3, '3 日'], [0, '0 日'], [null, '記録なし']]) {
+for (const [value, expected, date, usage] of [
+  [3, '3 日', '2026-12-21', [{balance_id:42}]],
+  [0, '0 日', '2027-12-20', [{balance_id:42}]],
+  [null, '記録なし', '2026-10-19', [{balance_id:42}]],
+  [4, '4 日', '2026-10-19', []],
+  [4, null, '2026-12-21', [{balance_id:42}, {balance_id:43}]]
+]) {
   const elements = Object.fromEntries(['printSheet', 'printMessage', 'printButton', 'backButton'].map(id => [id, { hidden: true, innerHTML: '', addEventListener() {} }]));
   const requests = [];
   const document = {
@@ -51,21 +57,32 @@ for (const [value, expected] of [[3, '3 日'], [0, '0 日'], [null, '記録な�
     else if (path === 'rpc/assert_application_printable') data = null;
     else if (path.startsWith('applications?')) data = [{ id: 1, employee_id: 7, application_type: 'paid_leave', status: 'approved', approved_by_employee_id: 1 }];
     else if (path.startsWith('employees?')) data = [{ id: 7, name: '社員' }, { id: 1, name: '承認者' }];
-    else if (path.startsWith('paid_leave_application_details?')) data = [{ start_date: '2026-10-19', end_date: '2026-10-19', days: 1, approved_remaining_days: value }];
-    else if (path.startsWith('paid_leave_balance_transactions?')) data = [{ balance_id: 42 }];
+    else if (path.startsWith('paid_leave_application_details?')) data = [{ start_date: date, end_date: date, days: 1, approved_remaining_days: value }];
+    else if (path.startsWith('paid_leave_balance_transactions?')) data = usage;
     else if (path.startsWith('paid_leave_balances?')) data = [{ granted_days: 10, used_days: 2, remaining_days: 8 }];
     else throw new Error(`Unexpected request: ${path}`);
     return { ok: true, text: async () => JSON.stringify(data) };
   };
   runInNewContext(printSource, { document, portalFetch, PORTAL_SUPABASE_URL: 'https://example.test', URLSearchParams, location: { search: '?application_id=1' }, history: {}, window: {}, console });
-  for (let i = 0; i < 30 && elements.printSheet.hidden; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  for (let i = 0; i < 30 && elements.printSheet.hidden && !elements.printMessage.textContent; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  if (usage.length > 1) {
+    assert.equal(elements.printSheet.hidden, true);
+    assert.match(elements.printMessage.textContent,/有給使用取引が重複しています/);
+    assert.ok(!requests.some(path => path.startsWith('paid_leave_balances?')));
+    continue;
+  }
   assert.equal(elements.printSheet.hidden, false);
   assert.equal(elements.printSheet.innerHTML.split(`承認時の控除後残数　${expected}`).length - 1, 2);
-  assert.match(elements.printSheet.innerHTML, /支給日数（印刷時点）　10 日/);
-  assert.match(elements.printSheet.innerHTML, /累積使用日数（印刷時点）　2 日/);
   assert.ok(requests.some(path => path.startsWith('paid_leave_application_details?') && path.includes('approved_remaining_days')));
-  assert.ok(!requests.find(path => path.startsWith('paid_leave_balances?')).includes('remaining_days'));
-  assert.match(requests.find(path => path.startsWith('paid_leave_balances?')), /&id=eq.42$/);
+  if (usage.length) {
+    assert.match(elements.printSheet.innerHTML, /支給日数（印刷時点）　10 日/);
+    assert.match(elements.printSheet.innerHTML, /累積使用日数（印刷時点）　2 日/);
+    assert.ok(!requests.find(path => path.startsWith('paid_leave_balances?')).includes('remaining_days'));
+    assert.match(requests.find(path => path.startsWith('paid_leave_balances?')), /&id=eq.42$/);
+  } else {
+    assert.ok(!requests.some(path => path.startsWith('paid_leave_balances?')));
+    assert.match(elements.printSheet.innerHTML, /支給日数（印刷時点）　<\/td>/);
+  }
   assert.equal(requests.filter(path => path === 'rpc/assert_application_printable').length, 2);
 }
 console.log('PASS: saved approval balances in history and both print copies, zero, null, print-time totals and print authorization');

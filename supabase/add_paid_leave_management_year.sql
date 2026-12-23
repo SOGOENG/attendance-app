@@ -57,6 +57,9 @@ from jsonb_to_recordset(
   days numeric,
   source_balance jsonb,
   target_balance jsonb,
+  source_transactions_sha256 text,
+  target_transactions_sha256 text,
+  application_detail_sha256 text,
   confirmed_excluded_from_opening boolean
 );
 
@@ -121,6 +124,18 @@ begin
   end if;
 
   if not exists (
+    select 1 from pg_index
+    where indexrelid = to_regclass('public.paid_leave_application_usage_uidx')
+      and indisunique and indisvalid
+  ) or exists (
+    select 1 from public.paid_leave_balance_transactions
+    where transaction_type = 'application_usage' and application_id is not null
+    group by application_id having count(*) > 1
+  ) then
+    raise exception 'paid_leave_application_usage_uniqueness_required';
+  end if;
+
+  if not exists (
     select 1
     from information_schema.columns
     where table_schema = 'public'
@@ -180,6 +195,14 @@ begin
         from public.paid_leave_application_details d
         where d.application_id = a.id
       )
+  ) or exists (
+    select 1 from public.paid_leave_balance_transactions t
+    where t.active and t.transaction_type = 'application_usage'
+      and t.application_id is not null
+      and not exists (
+        select 1 from public.paid_leave_application_details d
+        where d.application_id = t.application_id
+      )
   ) then
     raise exception
       'paid_leave_migration_missing_usage_date_review_required';
@@ -213,27 +236,26 @@ begin
 
   if exists (
     select 1
-    from pending_paid_leave_moves p
-    where p.application_id is not null
-      and not exists (
-        select 1
-        from public.applications a
-        where a.id = p.application_id
-          and a.application_type = 'paid_leave'
-          and a.status = 'approved'
-          and a.employee_id = p.employee_id
-      )
+    from public.paid_leave_balance_transactions t
+    join public.paid_leave_application_details d on d.application_id = t.application_id
+    join public.paid_leave_balances b on b.id = t.balance_id
+    join public.applications a on a.id = t.application_id
+    where t.active and t.transaction_type = 'application_usage'
+      and d.start_date >= date '2026-12-21'
+      and (a.application_type <> 'paid_leave' or a.status <> 'approved'
+        or a.employee_id <> b.employee_id or t.days <> -d.days
+        or t.source_key <> 'application:' || a.id::text)
   ) then
     raise exception
       'paid_leave_migration_unapproved_active_usage';
   end if;
 
-  -- 確認済みの承認5件・合計5日
+  -- 引き継ぎ時点の承認5件・合計5日。増減・差し替えは再調査する。
   if (
-    select count(*)
+    select array_agg(application_id order by application_id)
     from pending_paid_leave_moves
     where application_id is not null
-  ) <> 5
+  ) is distinct from array[59,79,84,87,93]::bigint[]
   or (
     select coalesce(sum(days), 0)
     from pending_paid_leave_moves
@@ -269,6 +291,8 @@ begin
       on s.id = p.source_id
     join public.paid_leave_balances b
       on b.id = p.target_id
+    left join public.paid_leave_application_details d
+      on d.application_id = p.application_id
     left join reviewed_paid_leave_moves r
       on r.transaction_id = p.transaction_id
     where r.transaction_id is null
@@ -277,6 +301,16 @@ begin
       or r.days is distinct from p.days
       or r.source_balance is distinct from to_jsonb(s)
       or r.target_balance is distinct from to_jsonb(b)
+      or r.source_transactions_sha256 is distinct from (
+        select encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(t) order by t.id), '[]'::jsonb)::text, 'UTF8')), 'hex')
+        from public.paid_leave_balance_transactions t where t.balance_id = s.id and t.active
+      )
+      or r.target_transactions_sha256 is distinct from (
+        select encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(t) order by t.id), '[]'::jsonb)::text, 'UTF8')), 'hex')
+        from public.paid_leave_balance_transactions t where t.balance_id = b.id and t.active
+      )
+      or r.application_detail_sha256 is distinct from (case when d.application_id is not null then
+        encode(sha256(convert_to(to_jsonb(d)::text, 'UTF8')), 'hex') end)
       or r.confirmed_excluded_from_opening is distinct from true
   ) then
     raise exception
@@ -458,7 +492,7 @@ begin
     $replacement$
     perform public.recalculate_paid_leave_balance(v_balance_id);
 
-    if p_fiscal_year >= 2027 and exists (
+    if p_fiscal_year >= 2027 and (p_granted_days + p_carried_days > 20 or exists (
       select 1
       from public.paid_leave_balances b
       where b.id = v_balance_id
@@ -466,7 +500,7 @@ begin
           b.granted_days + b.carried_days > 20
           or b.remaining_days > 20
         )
-    ) then
+    )) then
       raise exception 'paid_leave_balance_exceeds_20';
     end if;
     $replacement$,
@@ -540,6 +574,8 @@ begin
         'days', v_move.days,
         'from_balance_id', v_move.source_id,
         'to_balance_id', v_move.target_id,
+        'approved_remaining_days', (select d.approved_remaining_days
+          from public.paid_leave_application_details d where d.application_id = v_move.application_id),
         'opening_exclusion_reviewed', true
       )::text,
       public.current_employee_id()

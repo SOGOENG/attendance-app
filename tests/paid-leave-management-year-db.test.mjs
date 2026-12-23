@@ -57,15 +57,17 @@ try {
   await db.exec(await read('supabase/add_application_final_approval.sql'));
   await db.exec('update employees set is_application_final_approver=true where id=1');
 
-  const opening = (employee, year, grant, adjustment = 0, baseDate = null) => q(
-    'select set_paid_leave_opening_balance($1,$2,$3,0,0,$4,$5)', [employee,year,grant,adjustment,baseDate]);
+  const opening = (employee, year, grant, adjustment = 0, baseDate = null, carried = 0, imported = 0) => q(
+    'select set_paid_leave_opening_balance($1,$2,$3,$4,$5,$6,$7)', [employee,year,grant,carried,imported,adjustment,baseDate]);
   const balance = async (employee, year) => (await q('select * from paid_leave_balances where employee_id=$1 and fiscal_year=$2', [employee,year]))[0];
   const remaining = async (employee, year) => Number((await balance(employee,year)).remaining_days);
   const actor = id => q("select set_config('test.actor',$1,false)", [String(id)]);
   const register = (employee,date,days,uuid) => q('select register_admin_paid_leave_usage($1,$2,$3,$4,null)', [employee,date,days,uuid]);
-  const draft = async (employee,start,end=start,days=1) => {
-    const [{id}] = await q("insert into applications(application_type,employee_id,created_by_employee_id) values('paid_leave',$1,$1) returning id", [employee]);
-    await q('insert into paid_leave_application_details(application_id,start_date,end_date,days) values($1,$2,$3,$4)', [id,start,end,days]);
+  const draft = async (employee,start,end=start,days=1,applicationId=null,dayPart='full') => {
+    const [{id}] = applicationId === null
+      ? await q("insert into applications(application_type,employee_id,created_by_employee_id) values('paid_leave',$1,$1) returning id", [employee])
+      : await q("insert into applications(id,application_type,employee_id,created_by_employee_id) values($2,'paid_leave',$1,$1) returning id", [employee,applicationId]);
+    await q('insert into paid_leave_application_details(application_id,start_date,end_date,days,day_part) values($1,$2,$3,$4,$5)', [id,start,end,days,dayPart]);
     await actor(employee); await q('select submit_application($1)', [id]); await actor(1);
     return id;
   };
@@ -80,12 +82,11 @@ try {
   });
 
   await opening(1,2026,20);
-  await opening(1,2027,20,0,'2026-12-21');
   await opening(2,2026,20);
   await opening(3,2027,20); // existing, untouched opening
   const applications = [];
-  for (let day=22;day<=26;day++) {
-    const id = await draft(1,`2026-12-${day}`);
+  for (const [index, applicationId] of [59,84,93,79,94].entries()) {
+    const id = await draft(1,`2026-12-${22+index}`,undefined,1,applicationId);
     await approve(id); await q('select confirm_application_final($1)', [id]);
     applications.push(id);
   }
@@ -93,22 +94,57 @@ try {
   await register(1,'2026-12-21',1,uuid);
   const [{id:directId}] = await q("select id from paid_leave_balance_transactions where source_key like 'admin_paid_usage:%'");
   assert.equal(await remaining(1,2026),14);
-  assert.equal(await remaining(1,2027),20);
-  const initial = await snapshot();
-  const manifestResult = async () => (await db.exec(preflight)).at(-1).rows[0];
-  const manifest = await manifestResult();
-  assert.equal(Number(manifest.applications_to_move),5);
-  assert.equal(Number(manifest.application_days_to_move),5);
-  assert.equal(Number(manifest.direct_usages_to_move),1);
-  const reviewed = manifest.review_manifest.map(row => ({...row,confirmed_excluded_from_opening:true}));
-  const withManifest = rows => migration.replace('$reviewed$[]$reviewed$', `$reviewed$${JSON.stringify(rows)}$reviewed$`);
+  const preflightResults = async () => (await db.exec(preflight)).filter(result=>result.fields.length);
+  const manifestResult = async () => (await preflightResults()).at(-1).rows[0];
   const rejected = async (sql, error) => {
     await assert.rejects(() => db.exec(sql), error);
     await db.exec('rollback');
   };
+  const noOpening = await snapshot();
+  assert.equal(Number((await manifestResult()).usages_missing_target_balance),6);
+  await rejected(migration,/migration_scope_changed_or_target_missing/);
+  assert.deepEqual(await snapshot(),noOpening);
+  // The accounting import can include other usage. Portal usages must be excluded.
+  await opening(1,2027,20,2,'2026-12-21',0,2);
+  const withManifest = rows => migration.replace('$reviewed$[]$reviewed$', `$reviewed$${JSON.stringify(rows)}$reviewed$`);
+  const wrongIds = await manifestResult();
+  assert.equal(Number(wrongIds.applications_to_move),5);
+  assert.equal(Number(wrongIds.application_days_to_move),5);
+  const beforeWrongIds = await snapshot();
+  await rejected(withManifest(wrongIds.review_manifest.map(row=>({...row,confirmed_excluded_from_opening:true}))),/migration_scope_changed_or_target_missing/);
+  assert.deepEqual(await snapshot(),beforeWrongIds);
+  await cancel(applications.pop());
+  const correctedId = await draft(1,'2026-12-26',undefined,1,87);
+  await approve(correctedId); await q('select confirm_application_final($1)',[correctedId]);
+  applications.push(correctedId);
+  // Old December boundaries remain valid across December 20/21 before the cutover.
+  await opening(3,2025,25);
+  const oldDecember = await draft(3,'2025-12-20','2025-12-21',2);
+  await approve(oldDecember);
+  assert.equal(await remaining(3,2025),23);
+  assert.equal(await remaining(1,2027),20);
+  const initial = await snapshot();
+  const manifest = await manifestResult();
+  assert.equal(Number(manifest.applications_to_move),5);
+  assert.equal(Number(manifest.application_days_to_move),5);
+  assert.deepEqual(manifest.application_ids.map(Number),[59,79,84,87,93]);
+  assert.equal(Number(manifest.direct_usages_to_move),1);
+  assert.equal(Number(manifest.usages_missing_target_balance),0);
+  assert.equal(Number(manifest.projected_target_balances[0].remaining_after_move),14);
+  assert.equal(Number(manifest.projected_source_balances[0].remaining_after_move),20);
+  const diagnostics = await preflightResults();
+  for (const index of [1,3,5,6]) assert.equal(diagnostics[index].rows.length,0);
+  const reviewed = manifest.review_manifest.map(row => ({...row,confirmed_excluded_from_opening:true}));
   await rejected(migration,/requires_exact_reviewed_manifest/);
   await rejected(withManifest(manifest.review_manifest),/requires_exact_reviewed_manifest/);
   await rejected(withManifest(reviewed.map((row,index)=>index ? row : {...row,days:2})),/requires_exact_reviewed_manifest/);
+  await rejected(withManifest(reviewed.map((row,index)=>index ? row : {...row,target_transactions_sha256:null})),/requires_exact_reviewed_manifest/);
+  await rejected(withManifest(reviewed.map((row,index)=>index ? row : {...row,application_detail_sha256:null})),/requires_exact_reviewed_manifest/);
+  assert.deepEqual(await snapshot(),initial);
+  // Unchanged aggregates must not allow a stale review of altered ledger details.
+  await q("update paid_leave_balance_transactions set reason='changed after review' where id=$1",[directId]);
+  await rejected(withManifest(reviewed),/requires_exact_reviewed_manifest/);
+  await q('update paid_leave_balance_transactions set reason=null where id=$1',[directId]);
   assert.deepEqual(await snapshot(),initial);
   // Insufficient target balance rolls back the entire migration and function changes.
   await opening(1,2027,4,0,'2026-12-21');
@@ -116,29 +152,47 @@ try {
   const beforeInsufficient = await snapshot();
   await rejected(withManifest(insufficient),/insufficient_paid_leave_balance/);
   assert.deepEqual(await snapshot(),beforeInsufficient);
-  await opening(1,2027,20,0,'2026-12-21');
+  await opening(1,2027,20,2,'2026-12-21',0,2);
   const finalManifest = (await manifestResult()).review_manifest.map(row=>({...row,confirmed_excluded_from_opening:true}));
+  const preservedFunctions = () => q(`select oid::regprocedure::text as signature, pg_get_functiondef(oid) as definition
+    from pg_proc where pronamespace='public'::regnamespace and proname in
+      ('recalculate_paid_leave_balance','cancel_application','recalculate_holiday_work_record',
+       'comp_leave_availability_internal','get_comp_leave_availability') order by signature`);
+  const beforeFunctions = await preservedFunctions();
   const before = await snapshot();
   await db.exec(withManifest(finalManifest));
   const after = await snapshot();
+  assert.deepEqual(await preservedFunctions(),beforeFunctions);
   assert.equal(await remaining(1,2026),20);
   assert.equal(await remaining(1,2027),14);
+  assert.equal(Number((await balance(1,2027)).imported_used_days),2);
+  assert.equal(Number((await balance(1,2027)).used_days),8);
   assert.equal((await balance(1,2027)).base_date.toISOString().slice(0,10),'2026-12-21');
   assert.deepEqual(after.applications,before.applications);
   assert.deepEqual(after.details,before.details);
   assert.deepEqual(after.attendance,before.attendance);
-  assert.deepEqual(await balance(3,2027),before.balances.find(b=>Number(b.employee_id)===3));
-  const oldTx = before.transactions.filter(t=>t.transaction_type==='application_usage');
+  assert.deepEqual(await balance(3,2027),before.balances.find(b=>Number(b.employee_id)===3 && Number(b.fiscal_year)===2027));
+  assert.deepEqual(await balance(3,2025),before.balances.find(b=>Number(b.employee_id)===3 && Number(b.fiscal_year)===2025));
+  const moveIds = new Set(finalManifest.map(row=>Number(row.transaction_id)));
+  const oldTx = before.transactions.filter(t=>moveIds.has(Number(t.id)));
   for (const t of oldTx) {
     const moved=after.transactions.find(row=>row.id===t.id);
     assert.deepEqual(moved,{...t,balance_id:(await balance(1,2027)).id});
   }
   assert.equal(after.transactions.length,before.transactions.length+6);
-  const verification = await db.exec(verify);
+  for (const t of before.transactions.filter(t=>!moveIds.has(Number(t.id)))) {
+    assert.deepEqual(after.transactions.find(row=>row.id===t.id),t);
+  }
+  const verification = (await db.exec(verify)).filter(result=>result.fields.length);
+  assert.deepEqual(verification[0].rows.map(row=>Number(row.posting_year)),[2025,2026,2026,2027,2027,2027,2027,2027,2028]);
   assert.equal(verification[1].rows.length,0);
   assert.equal(Number(verification[3].rows[0].application_moves),5);
+  assert.deepEqual(verification[3].rows[0].application_ids.map(Number),[59,79,84,87,93]);
   assert.equal(verification[4].rows.length,0);
   assert.equal(verification[5].rows.length,0);
+  assert.equal(verification[6].rows.length,0);
+  assert.equal(verification[7].rows.length,0);
+  assert.equal(verification[8].rows.length,0);
   await rejected(withManifest(finalManifest),/already_applied/);
   assert.deepEqual(await snapshot(),after);
   await register(1,'2026-12-21',1,uuid);
@@ -154,6 +208,10 @@ try {
   await assert.rejects(()=>register(1,'2026-12-21',1,'00000000-0000-0000-0000-000000000003'),/経理取込/);
   const sameBase=await draft(1,'2026-12-21');
   await assert.rejects(()=>approve(sameBase),/paid_leave_date_already_in_imported_period/);
+  const halfDay=await draft(1,'2027-01-13',undefined,0.5,null,'am');
+  const beforeHalfDay=await snapshot();
+  await assert.rejects(()=>approve(halfDay),/attendance_half_day_sync_not_supported/);
+  assert.deepEqual(await snapshot(),beforeHalfDay);
   const legacy = await draft(1,'2026-12-20'); await approve(legacy);
   assert.equal(await remaining(1,2026),19);
   const march = await draft(1,'2027-03-31','2027-04-01',2); await approve(march);
@@ -175,19 +233,29 @@ try {
   await q('select update_admin_paid_leave_usage($1,1,$2,1,null)',[directId,'2026-12-22']);
   assert.equal(await remaining(1,2026),19); assert.equal(await remaining(1,2027),15);
   await assert.rejects(()=>opening(3,2027,21),/paid_leave_balance_exceeds_20/);
+  // Even if imported usage offsets the grant/carry total, the total must be <= 20.
+  await assert.rejects(()=>opening(3,2027,15,0,null,6,1),/paid_leave_balance_exceeds_20/);
+  await assert.rejects(()=>opening(3,2027,20,1),/paid_leave_balance_exceeds_20/);
   assert.equal(await remaining(3,2027),20);
+  await opening(3,2026,25);
+  assert.equal(await remaining(3,2026),25);
   // Manual opening change can consume the available headroom while a usage is
-  // outstanding. Reject restoration above 20 atomically rather than truncating.
+  // outstanding. Cancellation and correction must restore the entire usage.
   await opening(1,2027,20,5,'2026-12-21');
   assert.equal(await remaining(1,2027),20);
   const capSnapshot=await snapshot();
-  await assert.rejects(()=>cancel(applications[1]),/paid_leave_balance_exceeds_20/);
-  await assert.rejects(()=>q('select delete_admin_paid_leave_usage($1,1)',[directId]),/paid_leave_balance_exceeds_20/);
+  await assert.rejects(()=>opening(1,2027,20,6,'2026-12-21'),/paid_leave_balance_exceeds_20/);
   assert.deepEqual(await snapshot(),capSnapshot);
-  await opening(1,2027,20,0,'2026-12-21');
+  await cancel(applications[1]); assert.equal(await remaining(1,2027),21);
+  await cancel(applications[1]); assert.equal(await remaining(1,2027),21);
+  await q('select update_admin_paid_leave_usage($1,1,$2,0.5,null)',[directId,'2026-12-22']);
+  assert.equal(await remaining(1,2027),21.5);
   await q('select delete_admin_paid_leave_usage($1,1)',[directId]);
-  assert.equal(await remaining(1,2027),16);
-  await cancel(applications[1]); assert.equal(await remaining(1,2027),17);
+  assert.equal(await remaining(1,2027),22);
+  await assert.rejects(()=>q('select delete_admin_paid_leave_usage($1,1)',[directId]),/有効な管理者直接登録履歴/);
+  assert.equal(await remaining(1,2027),22);
+  await opening(1,2027,20,0,'2026-12-21');
+  assert.equal(await remaining(1,2027),17);
   console.log('PASS: new and legacy boundaries, unregistered balances, base_date, final confirmation, cancel/edit/restore and 20-day cap rollback');
 
   // The comp branch of the same production review function still consumes the

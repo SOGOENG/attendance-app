@@ -27,5 +27,9 @@
       : `${year}管理年（${year - 1}/12/21〜${year}/12/20）`;
   }
 
-  window.paidLeaveYear = Object.freeze({ today, managementYear, balanceYear, label });
+  function samePeriod(start, end) {
+    return balanceYear(start) === balanceYear(end);
+  }
+
+  window.paidLeaveYear = Object.freeze({ today, managementYear, balanceYear, label, samePeriod });
 })();
