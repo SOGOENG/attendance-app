@@ -16,6 +16,7 @@ const context=vm.createContext({$,Date,window:{},document:{querySelectorAll:()=>
   historyPrompt:()=>'<p>対象社員を選択してください</p>',
   loadWork:async()=>calls.push(`work:${$('workEmployee').value}`),
   loadBalances:async()=>calls.push(`paid:${$('balanceEmployee').value}`),
+  loadPreviousBalance:async()=>calls.push(`previous:${$('balanceEmployee').value}`),
   handleWorkHistoryError:()=>assert.fail('unexpected work error'),
   handleBalanceHistoryError:()=>assert.fail('unexpected paid error'),
   // These global list functions must never be called by personal employee selection.
@@ -47,13 +48,13 @@ for(const prefix of ['work','balance']) {
   assert.equal($(prefix+'Department').value,'営業');
   assert.equal($(prefix+'Employee').value,'7');
 }
-assert.deepEqual(calls,['clearWork','clearBalance','work:7','paid:7']);
+assert.deepEqual(calls,['clearWork','clearBalance','work:7','previous:7','paid:7']);
 assert.ok(groups.every(g=>!g.disabled));
 context.resetWork();
 assert.equal($('workEmployee').value,'7','clearing/saving work form retains shared employee');
 $('personalEmployee').value='8';
 await $('personalEmployee').onchange();
-assert.deepEqual(calls.slice(-2),['work:8','paid:8']);
+assert.deepEqual(calls.slice(-3),['work:8','previous:8','paid:8']);
 $('personalEmployee').value='';
 calls.length=0;
 await $('personalEmployee').onchange();

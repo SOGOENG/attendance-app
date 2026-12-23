@@ -36,17 +36,103 @@ const $ = id => {
 };
 const initSource = admin.slice(admin.indexOf('async function init('),admin.indexOf('\nfunction bind('));
 let migrationPending = true;
+let migrationLookupFailure = false;
 const initContext = vm.createContext({window,$,console,user:null,applicationAdmin:false,leaveManager:false,
   employees:[],sites:[],types:[],readUser:()=>({id:7}), isAdmin:()=>true,isLeaveManager:()=>true,
   document:{querySelectorAll:()=>[],querySelector:()=>null},bind(){},fillOptions(){},initializePersonalEmployee(){},
-  loadPending:async()=>{},req:async()=>[],rpc:async name=>name==='paid_leave_management_year_pending'?migrationPending:true});
+  loadPending:async()=>{},req:async()=>[],rpc:async name=>{
+    if (name !== 'paid_leave_management_year_pending') return true;
+    if (migrationLookupFailure) throw new Error('migration status failure');
+    return migrationPending;
+  }});
 vm.runInContext(initSource,initContext);
 await initContext.init();
 assert.equal($('paidLeaveMigrationNotice').hidden,false);
+assert.equal($('previousBalanceMigrationNotice').hidden,false);
 migrationPending=false;
 await initContext.init();
 assert.equal($('paidLeaveMigrationNotice').hidden,true);
-assert.match(await read('applications-admin.html'),/id="paidLeaveMigrationNotice"/);
+assert.equal($('previousBalanceMigrationNotice').hidden,true);
+migrationLookupFailure=true;
+await initContext.init();
+assert.equal($('previousBalanceMigrationNotice').hidden,false);
+assert.match($('previousBalanceMigrationNotice').textContent,/移行状況を確認できませんでした/);
+
+const html = await read('applications-admin.html');
+assert.match(html,/id="paidLeaveMigrationNotice"/);
+for (const label of ['有給残数の登録・更新','対象管理年','使用実績の集計最終日','登録前の使用日数','残数調整日数','有給残数を保存']) {
+  assert.ok(html.includes(label), label);
+}
+assert.match(html,/id="previousBalanceMigrationNotice"[^>]*>移行処理前の参考残数です。2026年12月21日以降の承認済み有給5件/);
+assert.match(html,/この5件を2027管理年の登録前の使用日数に含めない/);
+assert.match(html,/日付は空欄、使用日数は0/);
+assert.match(admin,/\$\("fiscalYear"\)\.oninput=loadPreviousBalance/);
+
+const referenceSource = admin.slice(admin.indexOf('let previousBalanceGeneration'), admin.indexOf('async function loadBalances('));
+const previousRequests = [];
+let previousResponse = [];
+const referenceContext = vm.createContext({window,$,console: {error(){}},
+  req: async path => {
+    previousRequests.push(path);
+    return previousResponse;
+  },
+  rpc: () => assert.fail('Reference display must never write')
+});
+vm.runInContext(referenceSource,referenceContext);
+$('balanceEmployee').value='7';
+$('carriedDays').value='3.5';
+for (const [target, previous, remaining, expected] of [
+  [2026,2025,9,'9.0日'],
+  [2027,2026,8,'8.0日'],
+  [2028,2027,'7.25','7.25日'],
+  [2029,2028,0,'0.0日'],
+  [2030,2029,null,'未登録']
+]) {
+  $('fiscalYear').value=String(target);
+  previousResponse=remaining==null?[]:[{remaining_days:remaining}];
+  await referenceContext.loadPreviousBalance();
+  assert.equal(previousRequests.at(-1),`paid_leave_balances?select=remaining_days&employee_id=eq.7&fiscal_year=eq.${previous}`);
+  assert.equal($('previousBalanceReference').textContent,`前管理年の残数（参考）：${expected}`);
+  assert.equal($('previousBalanceYear').textContent,'参照先：'+year.label(previous));
+  assert.equal($('carriedDays').value,'3.5');
+}
+$('balanceEmployee').value='8';
+previousResponse=[];
+await referenceContext.loadPreviousBalance();
+assert.match(previousRequests.at(-1),/employee_id=eq\.8&fiscal_year=eq\.2029/);
+assert.match($('previousBalanceReference').textContent,/未登録/);
+
+// A slow response for a prior selection cannot overwrite the currently displayed one.
+let resolveOld;
+previousResponse=new Promise(resolve=>{resolveOld=resolve;});
+const oldRequest=referenceContext.loadPreviousBalance();
+$('fiscalYear').value='2027';
+$('balanceEmployee').value='7';
+previousResponse=[{remaining_days:1.5}];
+await referenceContext.loadPreviousBalance();
+resolveOld([{remaining_days:19}]);
+await oldRequest;
+assert.match($('previousBalanceReference').textContent,/1\.5日$/);
+previousResponse=new Promise(resolve=>{resolveOld=resolve;});
+const clearedRequest=referenceContext.loadPreviousBalance();
+$('balanceEmployee').value='';
+referenceContext.clearPreviousBalanceReference();
+resolveOld([{remaining_days:20}]);
+await clearedRequest;
+assert.match($('previousBalanceReference').textContent,/対象社員を選択/);
+assert.equal($('previousBalanceYear').textContent,'');
+const requestCount=previousRequests.length;
+await referenceContext.loadPreviousBalance();
+$('balanceEmployee').value='7';
+$('fiscalYear').value='2027.5';
+await referenceContext.loadPreviousBalance();
+assert.match($('previousBalanceReference').textContent,/対象管理年を入力/);
+assert.equal(previousRequests.length,requestCount);
+$('fiscalYear').value='2027';
+previousResponse=Promise.reject(new Error('reference fetch failed'));
+await referenceContext.loadPreviousBalance();
+assert.match($('previousBalanceReference').textContent,/取得できませんでした/);
+assert.equal($('carriedDays').value,'3.5');
 const requests = [], messages = [], writes = [];
 let current = null;
 let refreshFailure = false;
@@ -86,6 +172,8 @@ await adminContext.saveBalance({preventDefault(){}});
 assert.equal(writes[0].name,'set_paid_leave_opening_balance');
 assert.equal(writes[0].body.p_fiscal_year,2027);
 assert.equal(writes[0].body.p_base_date,'2026-12-21');
+assert.equal(writes[0].body.p_carried_days,0);
+assert.equal(writes[0].body.p_imported_used_days,0);
 assert.match($('balanceList').innerHTML,/2027管理年.*残 20日/);
 assert.ok(requests.filter(path=>path.startsWith('paid_leave_balances?')).every(path=>path.endsWith('fiscal_year=eq.2027')));
 // Actual remaining includes existing portal usage and is checked in the RPC.
@@ -138,4 +226,4 @@ assert.equal(submittedDetails.length,1);
 assert.equal(submittedDetails[0].start_date,'2027-03-31');
 assert.equal(submittedDetails[0].end_date,'2027-04-01');
 assert.equal(submittedDetails[0].days,2);
-console.log('PASS: JST cutover, legacy posting, admin save/refresh, missing current balance, applicant balance and boundary validation');
+console.log('PASS: JST cutover, migration status, previous balance lookup/format/races/no writes, admin save/refresh, applicant balance and boundary validation');
