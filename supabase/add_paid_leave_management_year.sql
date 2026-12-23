@@ -1,7 +1,5 @@
--- 有給管理年変更・移行SQL
--- 2027管理年：2026/12/21～2027/12/20
--- 経理確認・事前検証完了後に実行すること
-
+-- 第1段階：管理年ルール・経理初期登録を有効化。既存使用取引は移動しない。
+-- 第2段階は migrate_paid_leave_management_year_usage.sql。
 begin;
 
 lock table public.applications,
@@ -9,6 +7,15 @@ lock table public.applications,
   public.paid_leave_balances,
   public.paid_leave_balance_transactions
   in share row exclusive mode;
+
+do $stage$
+begin
+  if to_regprocedure('public.paid_leave_balance_year(date)') is not null
+    or to_regprocedure('public.paid_leave_management_year_pending()') is not null then
+    raise exception 'paid_leave_management_year_stage1_already_applied';
+  end if;
+end;
+$stage$;
 
 -- 管理年の計算
 create or replace function public.paid_leave_management_year(p_date date)
@@ -42,26 +49,6 @@ as $$
     else public.paid_leave_management_year(p_date)
   end;
 $$;
-
--- 経理確認済み移行データ
--- 未確認の状態では移行を停止する
-create temporary table reviewed_paid_leave_moves
-on commit drop as
-select *
-from jsonb_to_recordset(
-  $reviewed$[]$reviewed$::jsonb
-) as r(
-  transaction_id bigint,
-  application_id bigint,
-  usage_date date,
-  days numeric,
-  source_balance jsonb,
-  target_balance jsonb,
-  source_transactions_sha256 text,
-  target_transactions_sha256 text,
-  application_detail_sha256 text,
-  confirmed_excluded_from_opening boolean
-);
 
 -- 移行対象の抽出
 create temporary table pending_paid_leave_moves
@@ -251,7 +238,9 @@ begin
   end if;
 
   -- 引き継ぎ時点の承認5件・合計5日。増減・差し替えは再調査する。
-  if (
+  if (select count(*) from pending_paid_leave_moves) <> 5
+  or (select count(distinct employee_id) from pending_paid_leave_moves) <> 5
+  or (
     select array_agg(application_id order by application_id)
     from pending_paid_leave_moves
     where application_id is not null
@@ -266,55 +255,9 @@ begin
     from pending_paid_leave_moves
     where source_year <> 2026
       or public.paid_leave_management_year(usage_date) <> 2027
-      or target_id is null
   ) then
     raise exception
       'paid_leave_migration_scope_changed_or_target_missing';
-  end if;
-
-  -- 経理確認データとの照合
-  if (
-    select count(*) from reviewed_paid_leave_moves
-  ) <> (
-    select count(*) from pending_paid_leave_moves
-  )
-  or exists (
-    select 1
-    from reviewed_paid_leave_moves
-    group by transaction_id
-    having count(*) <> 1
-  )
-  or exists (
-    select 1
-    from pending_paid_leave_moves p
-    join public.paid_leave_balances s
-      on s.id = p.source_id
-    join public.paid_leave_balances b
-      on b.id = p.target_id
-    left join public.paid_leave_application_details d
-      on d.application_id = p.application_id
-    left join reviewed_paid_leave_moves r
-      on r.transaction_id = p.transaction_id
-    where r.transaction_id is null
-      or r.application_id is distinct from p.application_id
-      or r.usage_date is distinct from p.usage_date
-      or r.days is distinct from p.days
-      or r.source_balance is distinct from to_jsonb(s)
-      or r.target_balance is distinct from to_jsonb(b)
-      or r.source_transactions_sha256 is distinct from (
-        select encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(t) order by t.id), '[]'::jsonb)::text, 'UTF8')), 'hex')
-        from public.paid_leave_balance_transactions t where t.balance_id = s.id and t.active
-      )
-      or r.target_transactions_sha256 is distinct from (
-        select encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(t) order by t.id), '[]'::jsonb)::text, 'UTF8')), 'hex')
-        from public.paid_leave_balance_transactions t where t.balance_id = b.id and t.active
-      )
-      or r.application_detail_sha256 is distinct from (case when d.application_id is not null then
-        encode(sha256(convert_to(to_jsonb(d)::text, 'UTF8')), 'hex') end)
-      or r.confirmed_excluded_from_opening is distinct from true
-  ) then
-    raise exception
-      'paid_leave_migration_requires_exact_reviewed_manifest';
   end if;
 
   -- 残数と取引履歴の整合性確認
@@ -525,101 +468,61 @@ alter table public.paid_leave_application_details
     )
   );
 
--- 確認済み使用履歴のみ移行
--- 承認状態・承認時残数・出勤記録は変更しない
-do $move$
-declare
-  v_move record;
-  v_balance_id bigint;
+-- 経理入力期間の書き込み制限。アプリ側のキャッシュや直接RPCでも有効。
+-- 第2段階の同一トランザクションでトリガーを解除する。
+create function public.paid_leave_management_year_pending()
+returns boolean language sql stable set search_path = '' as $$
+  select exists (
+    select 1 from pg_catalog.pg_trigger
+    where tgrelid = 'public.paid_leave_balance_transactions'::regclass
+      and tgname = 'paid_leave_year_pending_transactions'
+  );
+$$;
+revoke all on function public.paid_leave_management_year_pending() from public;
+grant execute on function public.paid_leave_management_year_pending() to authenticated;
+
+create function public.guard_paid_leave_year_pending()
+returns trigger language plpgsql security definer set search_path = '' as $$
 begin
-
-  for v_move in
-    select *
-    from pending_paid_leave_moves
-    order by transaction_id
-  loop
-
-    update public.paid_leave_balance_transactions
-    set balance_id = v_move.target_id
-    where id = v_move.transaction_id
-      and balance_id = v_move.source_id
-      and active;
-
-    if not found then
-      raise exception
-        'paid_leave_migration_usage_changed';
+  if TG_TABLE_NAME = 'applications' then
+    if new.application_type = 'paid_leave' and new.status in ('approved','cancelled') then
+      if TG_OP = 'INSERT' then
+        raise exception 'paid_leave_management_year_pending';
+      elsif new.status is distinct from old.status then
+        raise exception 'paid_leave_management_year_pending';
+      end if;
     end if;
-
-    -- 移行監査履歴
-    insert into public.paid_leave_balance_transactions (
-      balance_id,
-      transaction_type,
-      days,
-      source_key,
-      active,
-      reason,
-      created_by_employee_id
-    )
-    values (
-      v_move.source_id,
-      'adjustment',
-      0,
-      'management_year_2027_move:'
-        || v_move.transaction_id::text,
-      false,
-      jsonb_build_object(
-        'transaction_id', v_move.transaction_id,
-        'application_id', v_move.application_id,
-        'usage_date', v_move.usage_date,
-        'days', v_move.days,
-        'from_balance_id', v_move.source_id,
-        'to_balance_id', v_move.target_id,
-        'approved_remaining_days', (select d.approved_remaining_days
-          from public.paid_leave_application_details d where d.application_id = v_move.application_id),
-        'opening_exclusion_reviewed', true
-      )::text,
-      public.current_employee_id()
-    );
-
-  end loop;
-
-  -- 移行元・移行先の残数を再計算
-  for v_balance_id in
-    select source_id
-    from pending_paid_leave_moves
-    union
-    select target_id
-    from pending_paid_leave_moves
-    order by 1
-  loop
-
-    perform public.recalculate_paid_leave_balance(
-      v_balance_id
-    );
-
-  end loop;
-
-  -- 移行結果の最終確認
-  if exists (
-    select 1
-    from pending_paid_leave_moves p
-    join public.paid_leave_balance_transactions t
-      on t.id = p.transaction_id
-    where t.balance_id <> p.target_id
-      or not t.active
-      or t.days <> -p.days
-      or t.application_id is distinct from p.application_id
-  ) then
-    raise exception
-      'paid_leave_migration_final_usage_mismatch';
+  elsif TG_TABLE_NAME = 'paid_leave_balances' then
+    if TG_OP = 'DELETE' then raise exception 'paid_leave_management_year_pending'; end if;
+    if new.fiscal_year <> 2027 then raise exception 'paid_leave_management_year_pending'; end if;
+    if TG_OP = 'UPDATE' and (old.fiscal_year <> 2027 or old.employee_id <> new.employee_id) then
+      raise exception 'paid_leave_management_year_pending';
+    end if;
+  else
+    if TG_OP = 'DELETE' then raise exception 'paid_leave_management_year_pending'; end if;
+    if not exists (
+      select 1 from public.paid_leave_balances b where b.id = new.balance_id and b.fiscal_year = 2027
+    ) or (new.transaction_type, new.source_key) not in (
+      ('grant','opening:grant'), ('carryover','opening:carryover'),
+      ('imported_usage','opening:imported_usage'), ('adjustment','opening:adjustment')
+    ) or new.application_id is not null then
+      raise exception 'paid_leave_management_year_pending';
+    end if;
+    if TG_OP = 'UPDATE' and (
+      old.balance_id <> new.balance_id or old.transaction_type <> new.transaction_type
+      or old.source_key <> new.source_key or old.application_id is not null
+    ) then raise exception 'paid_leave_management_year_pending'; end if;
   end if;
-
+  return new;
 end;
-$move$;
-
--- 残数テーブルへの一律20日上限制約は追加しない
--- 有給取消・使用履歴削除時の残数復元を維持する
+$$;
+revoke all on function public.guard_paid_leave_year_pending() from public;
+create trigger paid_leave_year_pending_applications before insert or update on public.applications
+  for each row execute function public.guard_paid_leave_year_pending();
+create trigger paid_leave_year_pending_balances before insert or update or delete on public.paid_leave_balances
+  for each row execute function public.guard_paid_leave_year_pending();
+create trigger paid_leave_year_pending_transactions before insert or update or delete on public.paid_leave_balance_transactions
+  for each row execute function public.guard_paid_leave_year_pending();
 
 notify pgrst, 'reload schema';
-
 commit;

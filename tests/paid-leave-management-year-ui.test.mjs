@@ -34,6 +34,19 @@ const $ = id => {
   if (!elements.has(id)) elements.set(id,{value:'',innerHTML:'',textContent:''});
   return elements.get(id);
 };
+const initSource = admin.slice(admin.indexOf('async function init('),admin.indexOf('\nfunction bind('));
+let migrationPending = true;
+const initContext = vm.createContext({window,$,console,user:null,applicationAdmin:false,leaveManager:false,
+  employees:[],sites:[],types:[],readUser:()=>({id:7}), isAdmin:()=>true,isLeaveManager:()=>true,
+  document:{querySelectorAll:()=>[],querySelector:()=>null},bind(){},fillOptions(){},initializePersonalEmployee(){},
+  loadPending:async()=>{},req:async()=>[],rpc:async name=>name==='paid_leave_management_year_pending'?migrationPending:true});
+vm.runInContext(initSource,initContext);
+await initContext.init();
+assert.equal($('paidLeaveMigrationNotice').hidden,false);
+migrationPending=false;
+await initContext.init();
+assert.equal($('paidLeaveMigrationNotice').hidden,true);
+assert.match(await read('applications-admin.html'),/id="paidLeaveMigrationNotice"/);
 const requests = [], messages = [], writes = [];
 let current = null;
 let refreshFailure = false;

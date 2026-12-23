@@ -1,4 +1,6 @@
--- Read-only verification after add_paid_leave_management_year.sql.
+-- Read-only verification after stage 1 AND stage 2. See the final stage query.
+-- During pending, the five approved usages still belong to the old ledger and audit count is 0.
+-- After stage 2, those mismatches must be zero and audit count must be 5 (direct_moves=0).
 
 select d, public.paid_leave_management_year(d) as management_year,
   public.paid_leave_balance_year(d) as posting_year
@@ -98,3 +100,25 @@ where t.active and t.transaction_type = 'application_usage' and b.fiscal_year >=
   and (case when t.application_id is not null then d.start_date
     when t.source_key ~ '^admin_paid_usage:[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9a-f-]{36}$'
     then split_part(t.source_key,':',2)::date end) <= b.base_date;
+
+-- 段階判定（第1段階前: not_started / 経理入力中: pending / 完了: completed）。
+-- 途中でガードだけが欠落した場合は inconsistent。作業を停止する。
+with stage as (
+  select to_regprocedure('public.paid_leave_balance_year(date)') is not null as functions_installed,
+    to_regprocedure('public.paid_leave_management_year_pending()') is not null as marker_installed,
+    (select count(*) from pg_trigger
+      where tgfoid = to_regprocedure('public.guard_paid_leave_year_pending()')
+        and tgenabled = 'O' and (
+          (tgrelid = 'public.applications'::regclass and tgname = 'paid_leave_year_pending_applications')
+          or (tgrelid = 'public.paid_leave_balances'::regclass and tgname = 'paid_leave_year_pending_balances')
+          or (tgrelid = 'public.paid_leave_balance_transactions'::regclass and tgname = 'paid_leave_year_pending_transactions')
+        )) as enabled_guards,
+    (select count(*) from public.paid_leave_balance_transactions
+      where source_key like 'management_year_2027_move:%') as audit_count
+)
+select *, case
+  when not functions_installed and not marker_installed and enabled_guards=0 and audit_count=0 then 'not_started'
+  when functions_installed and marker_installed and enabled_guards=3 and audit_count=0 then 'pending'
+  when functions_installed and marker_installed and enabled_guards=0 and audit_count=5 then 'completed'
+  else 'inconsistent' end as migration_stage
+from stage;

@@ -1,4 +1,26 @@
--- Read-only. Run again after the accountant registers every required opening.
+-- Read-only. Run before stage 1 and again after accounting opens the 2027 balances.
+-- 段階判定（第1段階前: not_started / 経理入力中: pending / 完了: completed）。
+-- 途中でガードだけが欠落した場合は inconsistent。作業を停止する。
+with stage as (
+  select to_regprocedure('public.paid_leave_balance_year(date)') is not null as functions_installed,
+    to_regprocedure('public.paid_leave_management_year_pending()') is not null as marker_installed,
+    (select count(*) from pg_trigger
+      where tgfoid = to_regprocedure('public.guard_paid_leave_year_pending()')
+        and tgenabled = 'O' and (
+          (tgrelid = 'public.applications'::regclass and tgname = 'paid_leave_year_pending_applications')
+          or (tgrelid = 'public.paid_leave_balances'::regclass and tgname = 'paid_leave_year_pending_balances')
+          or (tgrelid = 'public.paid_leave_balance_transactions'::regclass and tgname = 'paid_leave_year_pending_transactions')
+        )) as enabled_guards,
+    (select count(*) from public.paid_leave_balance_transactions
+      where source_key like 'management_year_2027_move:%') as audit_count
+)
+select *, case
+  when not functions_installed and not marker_installed and enabled_guards=0 and audit_count=0 then 'not_started'
+  when functions_installed and marker_installed and enabled_guards=3 and audit_count=0 then 'pending'
+  when functions_installed and marker_installed and enabled_guards=0 and audit_count=5 then 'completed'
+  else 'inconsistent' end as migration_stage
+from stage;
+
 -- Balance snapshots and SHA-256 fingerprints of active transactions/details detect stale review.
 -- Review the readable transaction rows above the manifest. Free-text notes stay out of the SQL manifest.
 
@@ -90,7 +112,7 @@ where t.active and t.transaction_type = 'application_usage'
         or t.source_key <> 'application:' || a.id::text)))));
 
 -- Exact manifest for the migration. Targets must exist. The reviewed list must
--- contain applications 59,79,84,87,93/five days plus any explicitly reviewed direct usages.
+-- contain applications 59,79,84,87,93/five days and zero direct usages.
 -- Compare every usage with the accounting ledgers for both years; if already included in
 -- imported usage, manually reconcile the corresponding opening before reviewing again.
 -- Only then change confirmed_excluded_from_opening from false to true per row.
