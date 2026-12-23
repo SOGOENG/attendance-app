@@ -48,7 +48,8 @@ const initContext = vm.createContext({window,$,console,user:null,applicationAdmi
 vm.runInContext(initSource,initContext);
 await initContext.init();
 assert.equal($('paidLeaveMigrationNotice').hidden,false);
-assert.equal($('previousBalanceMigrationNotice').hidden,false);
+assert.equal($('previousBalanceMigrationNotice').hidden,true);
+assert.equal($('previousBalanceMigrationNotice').textContent,'');
 migrationPending=false;
 await initContext.init();
 assert.equal($('paidLeaveMigrationNotice').hidden,true);
@@ -63,8 +64,10 @@ assert.match(html,/id="paidLeaveMigrationNotice"/);
 for (const label of ['有給残数の登録・更新','対象管理年','使用実績の集計最終日','登録前の使用日数','残数調整日数','有給残数を保存']) {
   assert.ok(html.includes(label), label);
 }
-assert.match(html,/id="previousBalanceMigrationNotice"[^>]*>移行処理前の参考残数です。2026年12月21日以降の承認済み有給5件/);
-assert.match(html,/この5件を2027管理年の登録前の使用日数に含めない/);
+assert.match(html,/id="previousBalanceMigrationNotice"[^>]*hidden><\/p>/);
+assert.doesNotMatch(html,/移行処理前の参考残数です。|承認済み有給5件|この5件を2027管理年の登録前の使用日数に含めない/);
+assert.match(html,/残数を確認し、繰越日数を手入力してください。/);
+assert.match(html,/ポータルで控除する有給（申請・直接登録分）は、登録前の使用日数に含めないでください。/);
 assert.match(html,/日付は空欄、使用日数は0/);
 assert.match(admin,/\$\("fiscalYear"\)\.oninput=loadPreviousBalance/);
 

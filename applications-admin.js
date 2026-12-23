@@ -5,7 +5,8 @@ try{
   const migrationPending=await rpc("paid_leave_management_year_pending",{});
   if (typeof migrationPending !== "boolean") throw new Error("Invalid migration status");
   migrationNotice.hidden=!migrationPending;
-  referenceNotice.hidden=!migrationPending;
+  referenceNotice.hidden=true;
+  referenceNotice.textContent="";
 }catch(error){
   referenceNotice.hidden=false;
   referenceNotice.textContent="有給管理年の移行状況を確認できませんでした。前管理年の残数は参考値として扱い、繰越日数は経理で確認してください。";

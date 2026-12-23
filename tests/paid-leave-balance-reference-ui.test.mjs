@@ -94,7 +94,10 @@ try {
     assert.equal(await reference.innerText(), '前管理年の残数（参考）：8.0日');
     assert.equal(await page.locator('#previousBalanceYear').innerText(), '参照先：2026年度（旧方式）');
     assert.equal(await page.getByLabel('繰越日数', { exact: true }).inputValue(), '');
-    assert.equal(await page.locator('#previousBalanceMigrationNotice').isVisible(), width === 320);
+    assert.equal(await page.locator('#previousBalanceMigrationNotice').isVisible(), false);
+    assert.equal(await page.locator('#previousBalanceMigrationNotice').textContent(), '');
+    assert.equal(await page.getByText('残数を確認し、繰越日数を手入力してください。', { exact: true }).isVisible(), true);
+    assert.equal(await page.getByText(/ポータルで控除する有給（申請・直接登録分）は、登録前の使用日数に含めないでください。/).isVisible(), true);
     assert.equal(await page.locator('#paidLeaveMigrationNotice').isVisible(), width === 320);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
@@ -142,7 +145,7 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log('PASS: 320px/1280px, pending/completed notices, employee/year changes, zero/missing, manual carry, 20-day limit, save/refresh and mocked pending guard');
+  console.log('PASS: 320px/1280px, top migration notice retained, reference warning removed, employee/year changes, zero/missing, manual carry, 20-day limit, save/refresh and mocked pending guard');
 } finally {
   await browser.close();
 }
