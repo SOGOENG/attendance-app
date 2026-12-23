@@ -9,6 +9,7 @@ try {
   const page = await browser.newPage({viewport:{width:320,height:800}});
   await page.setContent((await read('applications-admin.html')).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,''));
   for(const file of ['style.css','applications.css','work-history.css'])await page.addStyleTag({content:await read(file)});
+  await page.addScriptTag({content:await read('paid-leave-year.js')});
   await page.addScriptTag({content:await read('admin-paid-usage.js')});
   await page.evaluate(async()=>{
     window.writes=[];window.refreshes=0;window.allow=true;window.fail=false;

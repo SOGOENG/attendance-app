@@ -17,6 +17,7 @@ const context=vm.createContext({PORTAL_SUPABASE_URL:'https://test.invalid',windo
 });
 let source=await readFile(new URL('../applications.js',import.meta.url),'utf8');
 source=source.slice(0,source.lastIndexOf('init().catch'))+'user={id:7}; window.loadBalances=loadBalances;})();';
+vm.runInContext(await readFile(new URL('../paid-leave-year.js',import.meta.url),'utf8'),context);
 vm.runInContext(source,context);
 await context.window.loadBalances();
 assert.equal(get('paidBalance').textContent,8);

@@ -20,6 +20,7 @@ try {
     else if(p.startsWith('applications?'))data=[{id:1,employee_id:7,application_type:type,status:'approved',submitted_at:'2026-10-01',approved_at:'2026-10-02',approved_by_employee_id:1,final_approval_required:mode!=='legacy',final_confirmed_at:mode==='legacy'||mode==='unconfirmed'?null:'2026-10-03',final_confirmed_by_employee_id:mode==='legacy'||mode==='missing-id'?null:mode==='same'?1:2}];
     else if(p.startsWith('employees?'))data=[{id:7,name:'申請者'},{id:1,name:'鈴木 和弘'},...(mode==='missing-name'?[]:[{id:2,name:mode==='escaped'?'<b>髙橋 & 誠二</b>':'髙橋 誠二'}])];
     else if(p.startsWith('paid_leave_application_details?'))data=[{start_date:'2026-10-10',end_date:'2026-10-10',days:1,reason:'私用'}];
+    else if(p.startsWith('paid_leave_balance_transactions?'))data=[{balance_id:42}];
     else if(p.startsWith('paid_leave_balances?'))data=[{granted_days:20,used_days:1,remaining_days:19}];
     else if(p.startsWith('comp_leave_dates?'))data=[{leave_date:'2026-10-10',days:1}];
     else if(p.startsWith('comp_leave_allocations?'))data=[{holiday_work_record_id:8}];

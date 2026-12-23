@@ -8,7 +8,7 @@ const $=id=>{if(!elements.has(id))elements.set(id,{value:'',innerHTML:'',textCon
 const groups=Array.from({length:4},()=>({disabled:true}));
 const calls=[];
 let allowed=true;
-const context=vm.createContext({$,Date,document:{querySelectorAll:()=>groups},
+const context=vm.createContext({$,Date,window:{},document:{querySelectorAll:()=>groups},
   isLeaveManager:()=>allowed, emp:id=>`社員${id}`,
   filterEmployeeOptions:prefix=>{$(prefix+'Employee').innerHTML=`options:${$(prefix+'Department').value}`;$(prefix+'Employee').value='';},
   clearWorkHistory:()=>calls.push('clearWork'),clearBalanceHistory:()=>calls.push('clearBalance'),
@@ -24,6 +24,7 @@ const context=vm.createContext({$,Date,document:{querySelectorAll:()=>groups},
 });
 $('workForm').reset=()=>{$('workDepartment').value='';$('workEmployee').value='';};
 $('balanceForm').reset=()=>{$('balanceDepartment').value='';$('balanceEmployee').value='';$('grantedDays').value='';};
+vm.runInContext(await readFile(new URL('../paid-leave-year.js',import.meta.url),'utf8'),context);
 vm.runInContext(source.slice(source.indexOf('function resetWork()')).split('\n')[0],context);
 const start=source.indexOf('function initializePersonalEmployee()');
 vm.runInContext(source.slice(start,source.indexOf('initializeApprovedFilters();',start)),context);

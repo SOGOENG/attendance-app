@@ -79,10 +79,11 @@
       const details = await request(`paid_leave_application_details?select=start_date,end_date,days,site_id,reason,approved_remaining_days&application_id=eq.${applicationId}`);
       const detail = details[0];
       if (!detail) throw new Error("有給休暇申請の詳細がありません。");
-      const fiscalYear = Number(detail.start_date.slice(0, 4)) - (Number(detail.start_date.slice(5, 7)) < 4 ? 1 : 0);
+      const usage = await request(`paid_leave_balance_transactions?select=balance_id&application_id=eq.${applicationId}&transaction_type=eq.application_usage&active=eq.true`);
+      if (usage.length > 1) throw new Error("有給使用取引が重複しています。");
       const [sites, balances] = await Promise.all([
         detail.site_id ? request(`sites?select=id,display_name&id=eq.${detail.site_id}`) : [],
-        request(`paid_leave_balances?select=granted_days,used_days&employee_id=eq.${application.employee_id}&fiscal_year=eq.${fiscalYear}`)
+        usage.length ? request(`paid_leave_balances?select=granted_days,used_days&employee_id=eq.${application.employee_id}&id=eq.${usage[0].balance_id}`) : []
       ]);
       copyHtml = paidHtml(application, detail, applicant, sites[0]?.display_name || "", balances[0] || null, employeeMap);
     } else if (application.application_type === "comp_leave") {

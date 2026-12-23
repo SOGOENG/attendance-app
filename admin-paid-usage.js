@@ -5,9 +5,13 @@ window.createAdminPaidUsage = function ({ rpc, req, allowed, refreshBalances, em
   let rows = [];
   const form = $('adminPaidUsageForm');
   const button = $('adminPaidUsageSubmit');
-  function yearFor(date) { const [year,month] = date.split('-').map(Number); return year-(month<4?1:0); }
-  const today = new Date();
-  $('adminPaidUsageDate').value = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  function yearFor(date) { return window.paidLeaveYear.balanceYear(date); }
+  function usageError(error) {
+    return String(error.message).includes('paid_leave_balance_exceeds_20')
+      ? '残数が20日を超えるため処理できません。経理取込内容を確認してください。'
+      : error.message;
+  }
+  $('adminPaidUsageDate').value = window.paidLeaveYear.today();
   function clear() {
     generation++; rows=[]; employeeId=null; balance=null; button.disabled=true;
     $('adminPaidUsageBalance').textContent='社員を選択してください';
@@ -31,10 +35,10 @@ window.createAdminPaidUsage = function ({ rpc, req, allowed, refreshBalances, em
       if(token!==generation)return;
       balance=rows[0]||null;
       renderRows(history);
-      $('adminPaidUsageBalance').textContent=`${year}年度 有給残日数：${balance ? `${balance.remaining_days}日` : '未登録'}`;
+      $('adminPaidUsageBalance').textContent=`${window.paidLeaveYear.label(year)} 有給残日数：${balance ? `${balance.remaining_days}日` : '未登録'}`;
       button.disabled=busy||!balance||!allowed();
       $('adminPaidUsageHistory').innerHTML=history.length?history.map(row=>
-        `<article class="application-item history-card"><div class="application-item-head"><h3>${escapeHtml(row.usage_date)}／${Number(row.days)}日</h3><span class="status approved">管理者直接登録${row.active?'':'（無効）'}</span></div><p>対象社員：${escapeHtml(employeeName(row.employee_id))}<br>登録者：${escapeHtml(employeeName(row.created_by_employee_id))}（ID：${row.created_by_employee_id}）<br>備考：${escapeHtml(row.note||'-')}<br>登録日時：${escapeHtml(new Date(row.created_at).toLocaleString('ja-JP'))}</p>${allowed() && row.active ? `<div class="record-actions"><button type="button" class="secondary" data-paid-action="edit" data-id="${Number(row.id)}">編集</button><button type="button" class="danger" data-paid-action="delete" data-id="${Number(row.id)}">削除</button></div><div data-paid-editor hidden></div><p class="message" role="status" data-paid-message></p>` : ''}</article>`
+        `<article class="application-item history-card"><div class="application-item-head"><h3>${escapeHtml(row.usage_date)}／${Number(row.days)}日</h3><span class="status approved">管理者直接登録${row.active?'':'（無効）'}</span></div><p>${window.paidLeaveYear.label(yearFor(row.usage_date))}<br>対象社員：${escapeHtml(employeeName(row.employee_id))}<br>登録者：${escapeHtml(employeeName(row.created_by_employee_id))}（ID：${row.created_by_employee_id}）<br>備考：${escapeHtml(row.note||'-')}<br>登録日時：${escapeHtml(new Date(row.created_at).toLocaleString('ja-JP'))}</p>${allowed() && row.active ? `<div class="record-actions"><button type="button" class="secondary" data-paid-action="edit" data-id="${Number(row.id)}">編集</button><button type="button" class="danger" data-paid-action="delete" data-id="${Number(row.id)}">削除</button></div><div data-paid-editor hidden></div><p class="message" role="status" data-paid-message></p>` : ''}</article>`
       ).join(''):'<p class="empty">管理者直接登録の使用履歴はありません</p>';
     } catch(error) {
       if(token!==generation)return;
@@ -106,7 +110,7 @@ window.createAdminPaidUsage = function ({ rpc, req, allowed, refreshBalances, em
         }
       }
     } catch (error) {
-      if (token === generation) message.textContent = `処理できませんでした：${error.message}`;
+      if (token === generation) message.textContent = `処理できませんでした：${usageError(error)}`;
     } finally {
       controls.forEach((control, index) => { control.disabled = states[index]; });
       busy = false;

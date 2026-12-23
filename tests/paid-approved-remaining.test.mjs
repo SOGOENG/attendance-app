@@ -20,7 +20,10 @@ const details = [
   { application_id: 2, start_date: '2026-11-07', end_date: '2026-11-07', days: 1, day_part: 'full', approved_remaining_days: 0 },
   { application_id: 3, start_date: '2025-05-01', end_date: '2025-05-01', days: 0.5, day_part: 'am', approved_remaining_days: null }
 ];
+const historyWindow = {};
+runInNewContext(await read('paid-leave-year.js'), {window:historyWindow});
 const renderHistory = runInNewContext(`${historySource}; renderPaidUsageHistory`, {
+  window:historyWindow,
   $: id => elements[id], req: async path => { historyQuery = path; return details; },
   dt: value => value || '-', esc: escape
 });
@@ -49,6 +52,7 @@ for (const [value, expected] of [[3, '3 日'], [0, '0 日'], [null, '記録な�
     else if (path.startsWith('applications?')) data = [{ id: 1, employee_id: 7, application_type: 'paid_leave', status: 'approved', approved_by_employee_id: 1 }];
     else if (path.startsWith('employees?')) data = [{ id: 7, name: '社員' }, { id: 1, name: '承認者' }];
     else if (path.startsWith('paid_leave_application_details?')) data = [{ start_date: '2026-10-19', end_date: '2026-10-19', days: 1, approved_remaining_days: value }];
+    else if (path.startsWith('paid_leave_balance_transactions?')) data = [{ balance_id: 42 }];
     else if (path.startsWith('paid_leave_balances?')) data = [{ granted_days: 10, used_days: 2, remaining_days: 8 }];
     else throw new Error(`Unexpected request: ${path}`);
     return { ok: true, text: async () => JSON.stringify(data) };
@@ -61,6 +65,7 @@ for (const [value, expected] of [[3, '3 日'], [0, '0 日'], [null, '記録な�
   assert.match(elements.printSheet.innerHTML, /累積使用日数（印刷時点）　2 日/);
   assert.ok(requests.some(path => path.startsWith('paid_leave_application_details?') && path.includes('approved_remaining_days')));
   assert.ok(!requests.find(path => path.startsWith('paid_leave_balances?')).includes('remaining_days'));
+  assert.match(requests.find(path => path.startsWith('paid_leave_balances?')), /&id=eq.42$/);
   assert.equal(requests.filter(path => path === 'rpc/assert_application_printable').length, 2);
 }
 console.log('PASS: saved approval balances in history and both print copies, zero, null, print-time totals and print authorization');

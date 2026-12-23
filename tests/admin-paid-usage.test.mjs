@@ -11,6 +11,7 @@ form.reportValidity=()=>true;
 let allowed=true, remaining=5, writes=[], failure=false, refreshes=0, requests=[];
 const context=vm.createContext({window:{},document:{getElementById:get},Date,Number,JSON,
   crypto:{randomUUID:()=>`request-${writes.length}`}});
+vm.runInContext(await read('paid-leave-year.js'),context);
 vm.runInContext(await read('admin-paid-usage.js'),context);
 const controller=context.window.createAdminPaidUsage({
   allowed:()=>allowed,escapeHtml:s=>s,employeeName:id=>`社員${id}`,
@@ -26,6 +27,12 @@ assert.match(requests.at(-1),/fiscal_year=eq.2025/);
 get('adminPaidUsageDate').value='2026-04-01';
 await get('adminPaidUsageDate').events.change();
 assert.match(requests.at(-1),/fiscal_year=eq.2026/);
+get('adminPaidUsageDate').value='2026-12-20';await controller.refresh(7);
+assert.match(requests.at(-1),/fiscal_year=eq.2026/);
+get('adminPaidUsageDate').value='2026-12-21';await controller.refresh(7);
+assert.match(requests.at(-1),/fiscal_year=eq.2027/);
+get('adminPaidUsageDate').value='2027-12-21';await controller.refresh(7);
+assert.match(requests.at(-1),/fiscal_year=eq.2028/);
 const submit=()=>form.events.submit({preventDefault(){}});
 for(const value of ['0','-1','6']){get('adminPaidUsageDays').value=value;await submit();assert.equal(writes.length,0);}
 allowed=false;get('adminPaidUsageDays').value='1';await submit();assert.equal(writes.length,0);

@@ -3,7 +3,7 @@
 ========================================= */
 
 const CACHE_NAME =
-  "staff-portal-v104";
+  "staff-portal-v105";
 
 const CACHE_FILES = [
   "./site-search.html",
@@ -62,11 +62,13 @@ const CACHE_FILES = [
   "./improvement.js",
   "./near-miss.js?v=1",
   "./my-page.js?v=5",
-  "./applications.js?v=11",
+  "./paid-leave-year.js?v=1",
+  "./admin-paid-usage.js?v=4",
+  "./applications.js?v=12",
   "./application-result-badge.js?v=1",
   "./application-result-badge.css?v=1",
-  "./applications-admin.js?v=25",
-  "./application-print.js?v=7",
+  "./applications-admin.js?v=26",
+  "./application-print.js?v=8",
   "./tool-employees.js?v=1",
   "./tool-checkout.js?v=5",
   "./tool-qr.js?v=16",
