@@ -345,9 +345,9 @@ async function loadMonthlyAttendance() {
   }
 
   const halfDayResponse = await portalFetch(
-    url.replace('/attendance?', '/attendance_paid_leave_halves?')
+    url.replace('/attendance?select=*', '/attendance_paid_leave_halves?select=employee_id,work_date,day_part')
   );
-  if (!halfDayResponse.ok) throw new Error("????????????");
+  if (!halfDayResponse.ok) throw new Error("半休の読込に失敗しました");
   [monthlyAttendance, monthlyHalfDays] = await Promise.all([
     response.json(), halfDayResponse.json()
   ]);
@@ -755,8 +755,10 @@ function showEmployeeDetail(employee) {
   const halfDaysByDate = new Map();
   for (const halfDay of monthlyHalfDays) {
     if (Number(halfDay.employee_id) !== Number(employee.id)) continue;
+    const label = halfDay.day_part === "am" ? "午前半休" : halfDay.day_part === "pm" ? "午後半休" : null;
+    if (!label) continue;
     const labels = halfDaysByDate.get(halfDay.work_date) || [];
-    labels.push(halfDay.label);
+    labels.push(label);
     halfDaysByDate.set(halfDay.work_date, labels);
   }
 
@@ -812,7 +814,7 @@ function showEmployeeDetail(employee) {
 
       <div class="attendance-detail-content">
 
-        ${halfDays ? `<div><strong>???</strong>${escapeHtml(halfDays.join(" / "))}</div>` : ""}
+        ${halfDays ? `<div><strong>有給：</strong>${escapeHtml(halfDays.join(" / "))}</div>` : ""}
 
         <div>
           <strong>現場：</strong>

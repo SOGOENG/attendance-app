@@ -2124,11 +2124,13 @@ async function loadAttendance() {
     await response.json();
 
   const halfDayResponse = await portalFetch(
-    url.replace('/attendance?', '/attendance_paid_leave_halves?')
+    url.replace('/attendance?select=*', '/attendance_paid_leave_halves?select=employee_id,work_date,day_part')
   );
-  if (!halfDayResponse.ok) throw new Error("????????????");
+  if (!halfDayResponse.ok) throw new Error("半休の読込に失敗しました");
   const halfDaysByDate = new Map();
-  for (const { work_date, label } of await halfDayResponse.json()) {
+  for (const { work_date, day_part } of await halfDayResponse.json()) {
+    const label = day_part === "am" ? "午前半休" : day_part === "pm" ? "午後半休" : null;
+    if (!label) continue;
     const labels = halfDaysByDate.get(work_date) || [];
     labels.push(label);
     halfDaysByDate.set(work_date, labels);
