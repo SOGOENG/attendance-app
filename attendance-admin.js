@@ -117,6 +117,7 @@ const closeDetailButton =
 let employees = [];
 let sites = [];
 let monthlyAttendance = [];
+let monthlyHalfDays = [];
 
 
 /* =========================================
@@ -312,6 +313,7 @@ async function loadSites() {
 async function loadMonthlyAttendance() {
   if (!month.value) {
     monthlyAttendance = [];
+    monthlyHalfDays = [];
 
     return;
   }
@@ -342,8 +344,13 @@ async function loadMonthlyAttendance() {
     );
   }
 
-  monthlyAttendance =
-    await response.json();
+  const halfDayResponse = await portalFetch(
+    url.replace('/attendance?', '/attendance_paid_leave_halves?')
+  );
+  if (!halfDayResponse.ok) throw new Error("????????????");
+  [monthlyAttendance, monthlyHalfDays] = await Promise.all([
+    response.json(), halfDayResponse.json()
+  ]);
 }
 
 
@@ -745,10 +752,21 @@ function showEmployeeDetail(employee) {
 
   attendanceDetail.innerHTML = "";
 
-  const inputDays =
-    employeeAttendance.filter(
-      hasAttendanceInput
-    );
+  const halfDaysByDate = new Map();
+  for (const halfDay of monthlyHalfDays) {
+    if (Number(halfDay.employee_id) !== Number(employee.id)) continue;
+    const labels = halfDaysByDate.get(halfDay.work_date) || [];
+    labels.push(halfDay.label);
+    halfDaysByDate.set(halfDay.work_date, labels);
+  }
+
+  const inputDays = employeeAttendance.filter(item =>
+    hasAttendanceInput(item) || halfDaysByDate.has(item.work_date)
+  );
+  for (const work_date of halfDaysByDate.keys()) {
+    if (!inputDays.some(item => item.work_date === work_date)) inputDays.push({ work_date });
+  }
+  inputDays.sort((a, b) => a.work_date.localeCompare(b.work_date));
 
   if (inputDays.length === 0) {
     attendanceDetail.innerHTML =
@@ -785,6 +803,7 @@ function showEmployeeDetail(employee) {
       "attendance-detail-row";
 
     const displayNote = applicationApprovalNote(item);
+    const halfDays = halfDaysByDate.get(item.work_date);
 
     card.innerHTML = `
       <div class="attendance-detail-date">
@@ -792,6 +811,8 @@ function showEmployeeDetail(employee) {
       </div>
 
       <div class="attendance-detail-content">
+
+        ${halfDays ? `<div><strong>???</strong>${escapeHtml(halfDays.join(" / "))}</div>` : ""}
 
         <div>
           <strong>現場：</strong>

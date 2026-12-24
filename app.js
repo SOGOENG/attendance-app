@@ -2123,6 +2123,17 @@ async function loadAttendance() {
   const attendanceData =
     await response.json();
 
+  const halfDayResponse = await portalFetch(
+    url.replace('/attendance?', '/attendance_paid_leave_halves?')
+  );
+  if (!halfDayResponse.ok) throw new Error("????????????");
+  const halfDaysByDate = new Map();
+  for (const { work_date, label } of await halfDayResponse.json()) {
+    const labels = halfDaysByDate.get(work_date) || [];
+    labels.push(label);
+    halfDaysByDate.set(work_date, labels);
+  }
+
   if (
     attendanceData.length > 0
   ) {
@@ -2160,6 +2171,14 @@ async function loadAttendance() {
         row,
         item
       );
+      row.querySelector(".attendance-half-day")?.remove();
+      const halfDays = halfDaysByDate.get(row.dataset.date);
+      if (halfDays) {
+        const badge = document.createElement("div");
+        badge.className = "attendance-half-day";
+        badge.textContent = halfDays.join(" / ");
+        row.querySelector(".note").after(badge);
+      }
     });
 
   applyStatusToScreen();

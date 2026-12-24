@@ -42,6 +42,7 @@ await db.exec(migration);
 await db.exec(migration);
 await db.exec(await read('supabase/add_application_final_approval.sql'));
 await db.exec('update employees set is_application_final_approver=true where id=1');
+await db.exec(await read('supabase/add_paid_leave_half_day_attendance.sql'));
 for (const [type, label] of [['paid_leave', '有給'], ['comp_leave', '代休']]) {
   for (const input of ['empty', 'paid', 'work', 'times']) {
     await db.exec('begin');
@@ -104,6 +105,47 @@ for (const [type, label] of [['paid_leave', '有給'], ['comp_leave', '代休']]
       assert.deepEqual(await q('select * from attendance order by id'), others);
       assert.equal(Number((await q(`select remaining_days from ${balanceTable} where id=1`))[0].remaining_days), 10);
       console.log(`PASS: ${type}/${input}: approval, columns, isolation, replay, balance, cancellation`);
+    } finally { await db.exec('rollback'); }
+  }
+}
+// Use the production atomic approval body for fractional deductions.
+const atomic = await read('supabase/add_paid_leave_approved_remaining_atomic.sql');
+const reviewStart = atomic.indexOf('CREATE OR REPLACE FUNCTION public.review_application(');
+const reviewEnd = atomic.indexOf('$function$;', reviewStart);
+assert.ok(reviewStart >= 0 && reviewEnd > reviewStart);
+await db.exec('alter table paid_leave_application_details add column approved_remaining_days numeric(7,2)');
+await db.exec(atomic.slice(reviewStart, reviewEnd + '$function$;'.length));
+for (const [part, label] of [['am', '午前半休'], ['pm', '午後半休']]) {
+  for (const withWork of [true, false]) {
+    await db.exec('begin');
+    try {
+      await db.exec(`insert into paid_leave_balances(id,employee_id,fiscal_year) values(1,1,2026);
+        insert into paid_leave_balance_transactions(balance_id,transaction_type,days,source_key)
+        values(1,'grant',10,'opening'); select recalculate_paid_leave_balance(1);
+        insert into attendance(employee_id,work_date,note) values(2,'2026-12-09','other employee');`);
+      if (withWork) await db.exec(`insert into attendance(employee_id,work_date,site_type,site_id,
+        misc_company,misc_department,company_work,misc_name,start_time,end_time,note,status)
+        values(1,'2026-12-09','??',7,'company','department','work','name','08:00','12:00','manual','submitted');`);
+      const attendanceBefore = await q('select * from attendance order by id');
+      const [{id}] = await q("insert into applications(application_type,employee_id,created_by_employee_id) values('paid_leave',1,1) returning id");
+      await q(`insert into paid_leave_application_details(application_id,start_date,end_date,days,day_part)
+        values($1,'2026-12-09','2026-12-09',0.5,$2)`, [id,part]);
+      await q('select submit_application($1)', [id]);
+      assert.deepEqual(await q('select * from attendance_paid_leave_halves'), []);
+      await q("select review_application($1,'approved')", [id]);
+      assert.deepEqual(await q('select label from attendance_paid_leave_halves where application_id=$1', [id]), [{label}]);
+      const [usage] = await q('select days,active from paid_leave_balance_transactions where application_id=$1',[id]);
+      assert.equal(Number(usage.days), -0.5);
+      assert.equal(usage.active, true);
+      assert.equal(Number((await q('select remaining_days from paid_leave_balances where id=1'))[0].remaining_days), 9.5);
+      assert.equal(Number((await q('select approved_remaining_days from paid_leave_application_details where application_id=$1',[id]))[0].approved_remaining_days), 9.5);
+      await q('select sync_approved_application_attendance($1)', [id]);
+      assert.deepEqual(await q('select * from attendance order by id'), attendanceBefore);
+      await q("select cancel_application($1,'test')", [id]);
+      assert.deepEqual(await q('select * from attendance_paid_leave_halves'), []);
+      assert.deepEqual(await q('select * from attendance order by id'), attendanceBefore);
+      assert.equal(Number((await q('select remaining_days from paid_leave_balances where id=1'))[0].remaining_days), 10);
+      console.log(`PASS: ${part}/${withWork ? 'work' : 'empty'}: 0.5 deduction/restoration, display and unchanged attendance`);
     } finally { await db.exec('rollback'); }
   }
 }
