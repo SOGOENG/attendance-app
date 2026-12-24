@@ -97,7 +97,11 @@ try {
     assert.equal(await page.locator('#previousBalanceMigrationNotice').isVisible(), false);
     assert.equal(await page.locator('#previousBalanceMigrationNotice').textContent(), '');
     assert.equal(await page.getByText('残数を確認し、繰越日数を手入力してください。', { exact: true }).isVisible(), true);
+    const externalUsage = page.getByText('ポータル外の使用実績（通常は入力不要）', { exact: true });
+    await externalUsage.click();
     assert.equal(await page.getByText(/ポータルで控除する有給（申請・直接登録分）は、登録前の使用日数に含めないでください。/).isVisible(), true);
+    await page.getByLabel('登録前の使用日数', { exact: true }).fill('0');
+    await externalUsage.click();
     assert.equal(await page.locator('#paidLeaveMigrationNotice').isVisible(), width === 320);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
@@ -120,7 +124,6 @@ try {
 
     await page.getByLabel('支給日数', { exact: true }).fill('16');
     await page.getByLabel('繰越日数', { exact: true }).fill('5');
-    await page.getByLabel('登録前の使用日数', { exact: true }).fill('0');
     const save = page.getByRole('button', { name: '有給残数を保存', exact: true });
     await save.click();
     await page.getByText('支給日数と繰越日数の合計は20日以下にしてください。', { exact: true }).waitFor();

@@ -17,13 +17,18 @@
   </div>
 </div>
 <p id="previousBalanceMigrationNotice" class="message" role="status" hidden></p>
-<p>過去の使用実績を登録する場合は、その集計最終日と使用日数を入力してください。使用実績がなければ日付は空欄、使用日数は0にしてください。</p>
-<div class="form-grid">
-  <div class="field"><label for="baseDate">使用実績の集計最終日</label><input id="baseDate" type="date"></div>
-  <div class="field"><label for="importedUsedDays">登録前の使用日数</label><input id="importedUsedDays" type="number" min="0" step="0.5" required></div>
-</div>
-<p>ポータルで控除する有給（申請・直接登録分）は、登録前の使用日数に含めないでください。集計最終日当日以前の新規使用登録・承認はできません。</p>
 <div class="field"><label for="adjustmentDays">残数調整日数</label><input id="adjustmentDays" type="number" step="0.5" value="0" required><small>残数を増やすときはプラス、減らすときはマイナスの日数を入力してください。</small></div>
+<details class="work-disclosure">
+  <summary>ポータル外の使用実績（通常は入力不要）</summary>
+  <div class="work-disclosure-content">
+    <p>過去の使用実績を登録する場合は、その集計最終日と使用日数を入力してください。使用実績がなければ日付は空欄、使用日数は0にしてください。</p>
+    <div class="form-grid">
+      <div class="field"><label for="baseDate">使用実績の集計最終日</label><input id="baseDate" type="date"></div>
+      <div class="field"><label for="importedUsedDays">登録前の使用日数</label><input id="importedUsedDays" type="number" min="0" step="0.5" value="0" required></div>
+    </div>
+    <p>ポータルで控除する有給（申請・直接登録分）は、登録前の使用日数に含めないでください。集計最終日当日以前の新規使用登録・承認はできません。</p>
+  </div>
+</details>
 <p id="balanceMessage" class="message"></p><button class="primary" type="submit">有給残数を保存</button></fieldset></form></div></details><details class="work-disclosure"><summary>現在残数</summary><div class="work-disclosure-content"><div id="balanceList" class="application-list"><p class="empty">対象社員を選択してください</p></div></div></details><details class="work-disclosure"><summary>有給使用登録</summary><div class="work-disclosure-content"><section aria-label="有給使用登録"><p id="adminPaidUsageBalance" style="font-size:22px;font-weight:800" aria-live="polite">社員を選択してください</p><form id="adminPaidUsageForm"><fieldset class="personal-controls" data-personal-controls disabled><div class="field"><label for="adminPaidUsageDate">使用日</label><input id="adminPaidUsageDate" type="date" required></div><div class="field"><label for="adminPaidUsageDays">使用日数</label><input id="adminPaidUsageDays" type="number" min="0.01" step="0.01" value="1" required></div><div class="field"><label for="adminPaidUsageNote">備考</label><textarea id="adminPaidUsageNote" rows="2"></textarea></div><p id="adminPaidUsageMessage" class="message" role="status"></p><button id="adminPaidUsageSubmit" class="primary" type="submit" disabled>有給使用を登録</button></fieldset></form></section></div></details><details class="work-disclosure"><summary>管理者直接登録の有給使用履歴</summary><div class="work-disclosure-content"><div id="adminPaidUsageHistory" class="application-list"><p class="empty">対象社員を選択してください</p></div></div></details><details class="work-disclosure"><summary>有給使用履歴</summary><div class="work-disclosure-content"><div id="paidUsageList" class="application-list"><p class="empty">対象社員を選択してください</p></div></div></details></section>
 <dialog id="reviewDialog" class="dialog"><form method="dialog"><div id="reviewDetail"></div><div class="field"><label for="reviewComment">コメント</label><textarea id="reviewComment" rows="3"></textarea></div><div class="admin-actions"><button id="approve" type="button" class="primary">承認</button><button id="revision" type="button" class="secondary">差戻し</button><button id="reject" type="button" class="danger">却下</button><button value="cancel" class="secondary">閉じる</button></div></form></dialog>
 </main><script src="portal-auth.js"></script><script src="paid-leave-year.js?v=2"></script><script src="admin-paid-usage.js?v=5"></script><script src="admin-comp-usage.js?v=4"></script><script src="applications-admin.js?v=30"></script><script src="work-disclosures.js?v=2"></script></body></html>

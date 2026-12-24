@@ -3,7 +3,7 @@
 ========================================= */
 
 const CACHE_NAME =
-  "staff-portal-v109";
+  "staff-portal-v110";
 
 const CACHE_FILES = [
   "./site-search.html",
